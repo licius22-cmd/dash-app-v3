@@ -1,0 +1,13 @@
+# Copy to .dev.vars for `wrangler dev` (never commit the real file).
+DASH_PASSWORD="troque-esta-senha"
+SETTINGS_SECRET="uma-chave-aleatoria-de-32+caracteres-aqui"
+
+# Optional: credential fallbacks if you don't use the Settings screen.
+# FB_TOKEN="EAAB..."
+# FB_API_VERSION="v21.0"
+# FB_ACCOUNT_IDS="act_100100,act_100200"
+# REDTRACK_API_KEY="rt_..."
+# REDTRACK_SUBS='{"subCreative":"sub1","subAccount":"sub2","subSource":"sub3","subProduct":"sub4","subClickid":"sub5"}'
+# VTURB_API_KEY="..."
+# VTURB_PLAYER_IDS="player_1,player_2"
+# VTURB_PITCH_SECOND="40"

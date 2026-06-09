@@ -1,0 +1,47 @@
+# =====================================================================
+# Cloudflare Worker — API (Hono) + Cron ingestion
+# =====================================================================
+name = "dash-app-v3"
+main = "src/index.ts"
+compatibility_date = "2024-09-23"
+compatibility_flags = ["nodejs_compat"]
+
+# --- Cron: poll Facebook / RedTrack / VTurb every 10 minutes -------------
+# The scheduled() handler also runs hourly rollup + daily retention,
+# self-gating by the current minute/hour (see src/ingest/index.ts).
+[triggers]
+crons = ["*/10 * * * *"]
+
+# --- Hyperdrive binding -> Supabase Postgres (Supavisor pooler) ----------
+# Create with:
+#   npx wrangler hyperdrive create dash-app-v3-db \
+#     --connection-string="postgres://postgres.<ref>:<PASSWORD>@aws-0-<region>.pooler.supabase.com:6543/postgres"
+# Use the Supavisor *transaction* pooler endpoint (port 6543).
+# Then paste the returned id below.
+[[hyperdrive]]
+binding = "DB"
+id = "REPLACE_WITH_HYPERDRIVE_ID"
+# For `wrangler dev`, point localConnectionString at the same DB (or a local one):
+# localConnectionString = "postgres://postgres:postgres@localhost:5432/postgres"
+
+# --- Non-secret runtime params (override via dashboard Settings too) ------
+[vars]
+POLL_MINUTES = "10"
+BREAKEVEN_ROAS = "1.0"
+MATURITY_HOURS = "6"
+MIN_CONV_FOR_DECISION = "10"
+MIN_SPEND_FOR_DECISION = "20"
+SCALE_MAX_SPEND = "300"
+SCALE_MIN_ROAS = "1.5"
+GEO_BAD_ROAS = "0.9"
+GEO_BAD_DAYS = "3"
+PITCH_SECOND_DEFAULT = "40"
+ALLOW_ORIGIN = "*"
+
+# Secrets (set with `wrangler secret put <NAME>`), do NOT commit values:
+#   DASH_PASSWORD     single login password
+#   SETTINGS_SECRET   32+ char key for AES-256-GCM of app_settings
+# Optional fallbacks if you don't use the Settings screen:
+#   FB_TOKEN, FB_API_VERSION, FB_ACCOUNT_IDS
+#   REDTRACK_API_KEY, REDTRACK_SUBS
+#   VTURB_API_KEY, VTURB_PLAYER_IDS, VTURB_PITCH_SECOND
