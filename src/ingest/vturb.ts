@@ -1,58 +1,46 @@
 import type { Sql } from "../db";
-import type { VTurbSettings } from "../types";
 import { bucketHour } from "../normalize";
 
-// VTurb = FUNNEL: plays, pitch_reached (passed the configurable pitch second),
-// cta_clicks. VTurb only knows clickid; we resolve clickid -> creative via the
-// `conversions` table (populated by RedTrack). Aggregated into funnel_snapshots.
+// VTurb = FUNNEL, scoped to ONE dashboard via its player ids. VTurb only knows
+// clickid; we resolve clickid -> creative via this dashboard's conversions.
 
-interface VtEvent {
-  clickid?: string;
-  click_id?: string;
-  watched_seconds?: number | string;
-  max_second?: number | string;
-  played?: boolean;
-  cta_click?: boolean;
-  event?: string;             // "play" | "cta" ...
-  time?: string;
-  [k: string]: unknown;
-}
-
+const dlog = (debug: boolean, ...a: unknown[]) => { if (debug) console.log("[VT]", ...a); };
 const ymd = (d: Date) => d.toISOString().slice(0, 10);
 
-export async function ingestVTurb(sql: Sql, cfg: VTurbSettings): Promise<number> {
-  const pitchSecond = cfg.pitchSecond || 40;
+export async function ingestVTurb(
+  sql: Sql, dashboardId: string, apiKey: string, playerIds: string[], pitchSecond: number, debug: boolean,
+): Promise<number> {
   const today = ymd(new Date());
 
-  // Build a clickid -> creative map from recent conversions.
+  // clickid -> creative from this dashboard's recent conversions.
   const map = new Map<string, string>();
   const rows = await sql<{ clickid: string; creative_id: string }[]>`
     select clickid, creative_id from conversions
-    where clickid is not null and creative_id is not null
+    where dashboard_id = ${dashboardId} and clickid is not null and creative_id is not null
       and conv_time > now() - interval '3 days'
   `;
   for (const r of rows) map.set(r.clickid, r.creative_id);
 
-  // Per (hour, creative) funnel aggregation.
-  const agg = new Map<string, { bucket: Date; creative: string; plays: number; pitch: number; cta: number }>();
+  const agg = new Map<string, any>();
   let written = 0;
 
-  for (const player of cfg.playerIds) {
+  for (const player of playerIds) {
     const url = new URL(`https://api.vturb.com/v1/players/${player}/analytics`);
     url.searchParams.set("date", today);
-    const res = await fetch(url.toString(), { headers: { Authorization: `Bearer ${cfg.apiKey}` } });
-    if (!res.ok) throw new Error(`VTurb ${player} ${res.status}: ${await res.text()}`);
-    const json = (await res.json()) as { events?: VtEvent[]; data?: VtEvent[] } | VtEvent[];
-    const events: VtEvent[] = Array.isArray(json) ? json : json.events || json.data || [];
+    const res = await fetch(url.toString(), { headers: { Authorization: `Bearer ${apiKey}` } });
+    if (!res.ok) { dlog(debug, `player ${player} -> ${res.status}: ${(await res.text()).slice(0, 200)}`); continue; }
+    const json = (await res.json()) as any;
+    const events: any[] = Array.isArray(json) ? json : json.events || json.data || [];
+    if (debug) dlog(debug, `player ${player} sample`, JSON.stringify(events[0] ?? {}));
 
     for (const e of events) {
       const clickid = e.clickid || e.click_id;
       if (!clickid) continue;
       const creative = map.get(clickid);
-      if (!creative) continue; // can't attribute without a known creative
+      if (!creative) continue;
       const bucket = bucketHour(e.time ? new Date(e.time) : new Date());
-      const key = `${bucket.getTime()}|${creative}`;
-      const cur = agg.get(key) || { bucket, creative, plays: 0, pitch: 0, cta: 0 };
+      const key = `${bucket.getTime()}|${creative}|${player}`;
+      const cur = agg.get(key) || { bucket, creative, player, plays: 0, pitch: 0, cta: 0 };
       const sec = Number(e.max_second ?? e.watched_seconds ?? 0) || 0;
       if (e.event === "play" || e.played) cur.plays++;
       if (sec >= pitchSecond) cur.pitch++;
@@ -62,21 +50,19 @@ export async function ingestVTurb(sql: Sql, cfg: VTurbSettings): Promise<number>
   }
 
   for (const v of agg.values()) {
-    // ic / purchases for this (hour, creative) come from conversions table.
     const cnt = await sql<{ ic: number; purchases: number }[]>`
-      select
-        count(*) filter (where event_type = 'ic')::int as ic,
-        count(*) filter (where event_type = 'purchase')::int as purchases
+      select count(*) filter (where event_type='ic')::int as ic,
+             count(*) filter (where event_type='purchase')::int as purchases
       from conversions
-      where creative_id = ${v.creative}
+      where dashboard_id = ${dashboardId} and creative_id = ${v.creative}
         and date_trunc('hour', conv_time) = ${v.bucket}
     `;
     await sql`
-      insert into funnel_snapshots (bucket_hour, creative_id, plays, pitch_reached, cta_clicks, ic, purchases, updated_at)
-      values (${v.bucket}, ${v.creative}, ${v.plays}, ${v.pitch}, ${v.cta}, ${cnt[0]?.ic ?? 0}, ${cnt[0]?.purchases ?? 0}, now())
-      on conflict (bucket_hour, creative_id) do update set
-        plays = excluded.plays, pitch_reached = excluded.pitch_reached, cta_clicks = excluded.cta_clicks,
-        ic = excluded.ic, purchases = excluded.purchases, updated_at = now()
+      insert into funnel_snapshots (dashboard_id, bucket_hour, creative_id, player_id, plays, pitch_reached, cta_clicks, ic, purchases, updated_at)
+      values (${dashboardId}, ${v.bucket}, ${v.creative}, ${v.player}, ${v.plays}, ${v.pitch}, ${v.cta}, ${cnt[0]?.ic ?? 0}, ${cnt[0]?.purchases ?? 0}, now())
+      on conflict (dashboard_id, bucket_hour, creative_id) do update set
+        player_id = excluded.player_id, plays = excluded.plays, pitch_reached = excluded.pitch_reached,
+        cta_clicks = excluded.cta_clicks, ic = excluded.ic, purchases = excluded.purchases, updated_at = now()
     `;
     written++;
   }

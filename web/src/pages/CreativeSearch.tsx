@@ -1,19 +1,19 @@
 import { useState } from "react";
-import { api, qs } from "../lib/api";
 import { useFilters, usePolling } from "../lib/filters";
-import { FilterBar } from "../components/FilterBar";
+import { FilterBar, NoDash } from "../components/FilterBar";
 import { Kpi, Badge, ScoreBar, Components, Spark, fmtMoney, fmtX, fmtPct, fmtNum, severityColor, severityLabel } from "../components/ui";
 
 export default function CreativeSearch() {
-  const { filters } = useFilters();
+  const { activeId, filters, buildQuery } = useFilters();
   const [sel, setSel] = useState("");
   const [search, setSearch] = useState("");
 
-  const list = usePolling<{ creatives: any[] }>(() => `/api/creatives${qs({ hours: filters.hours })}`, [filters.hours], 0);
-  const detail = usePolling<any>(() => `/api/creatives/${sel}${qs({ hours: filters.hours })}`, [sel, filters.hours], 60000);
+  const list = usePolling<{ creatives: any[] }>(() => (activeId ? `/api/creatives${buildQuery()}` : ""), [activeId, filters.hours], 0);
+  const detail = usePolling<any>(() => (activeId && sel ? `/api/creatives/${sel}${buildQuery()}` : ""), [activeId, sel, filters.hours], 60000);
 
-  const creatives = (list.data?.creatives || []).filter((c) =>
-    !search || c.creative_id.toLowerCase().includes(search.toLowerCase()));
+  const creatives = (list.data?.creatives || []).filter((c) => !search || c.creative_id.toLowerCase().includes(search.toLowerCase()));
+
+  if (!activeId) return (<><div className="topbar"><h1>Buscar criativo</h1></div><NoDash /></>);
 
   return (
     <>
@@ -24,7 +24,7 @@ export default function CreativeSearch() {
           <option value="">— Selecione um criativo —</option>
           {creatives.map((c) => <option key={c.creative_id} value={c.creative_id}>{c.creative_id} · {c.label || ""} ({fmtX(c.roas)})</option>)}
         </select>
-        <FilterBar showDash={false} />
+        <FilterBar />
       </div>
 
       {!sel && (
@@ -43,6 +43,7 @@ export default function CreativeSearch() {
               ))}
             </tbody>
           </table>
+          {!creatives.length && <div className="empty">Sem criativos no período.</div>}
         </div>
       )}
 
@@ -61,24 +62,20 @@ export default function CreativeSearch() {
               <Kpi label="Receita" value={fmtMoney(d.totals.revenue)} />
               <Kpi label="Melhor conta" value={d.best_account?.name || "—"} sub={d.best_account ? `lucro ${fmtMoney(d.best_account.profit)}` : ""} />
             </div>
-
             <div className="grid" style={{ gridTemplateColumns: "1fr 1fr", marginTop: 14 }}>
               <div className="card">
                 <div className="section-title" style={{ marginTop: 0 }}>Escala Score</div>
                 <div className="row"><div style={{ fontSize: 30, fontWeight: 700 }}>{d.scale_score.score}</div>
-                  <div style={{ flex: 1 }}><ScoreBar score={d.scale_score.score} color={d.scale_score.color} /></div>
-                </div>
+                  <div style={{ flex: 1 }}><ScoreBar score={d.scale_score.score} color={d.scale_score.color} /></div></div>
                 <Components items={d.scale_score.components.map((c: any) => ({ label: c.label, points: c.points, max: c.max, note: c.note }))} />
               </div>
               <div className="card">
                 <div className="section-title" style={{ marginTop: 0 }}>Sinal de morte (leading indicators)</div>
                 <div className="row"><Badge color={severityColor(d.death_signal.severity)}>{severityLabel(d.death_signal.severity)}</Badge>
                   <span className="muted">danger {d.death_signal.score}/100</span></div>
-                <Components items={d.death_signal.components.map((c: any) => ({
-                  label: c.label, points: c.points, note: `${(c.deltaPct * 100).toFixed(0)}% · ${c.note}` }))} />
+                <Components items={d.death_signal.components.map((c: any) => ({ label: c.label, points: c.points, note: `${(c.deltaPct * 100).toFixed(0)}% · ${c.note}` }))} />
               </div>
             </div>
-
             <div className="section-title">Tendência de ROAS</div>
             <div className="card">
               <Spark data={d.roas_trend.map((t: any) => Number(t.roas))} width={600} height={70} />

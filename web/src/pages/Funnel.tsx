@@ -1,19 +1,19 @@
-import { qs } from "../lib/api";
 import { useFilters, usePolling } from "../lib/filters";
-import { FilterBar } from "../components/FilterBar";
+import { FilterBar, NoDash } from "../components/FilterBar";
 import { Funnel, Badge, fmtPct, fmtNum } from "../components/ui";
 
 const leverLabel: any = { hook: "HOOK (criativo→pitch)", vsl: "VSL (pitch→IC)", offer: "OFERTA (IC→venda)" };
 
 export default function FunnelPage() {
-  const { filters } = useFilters();
-  const { data } = usePolling<any>(() => `/api/funnel${qs({ hours: filters.hours })}`, [filters.hours], 60000);
+  const { activeId, filters, buildQuery } = useFilters();
+  const { data } = usePolling<any>(() => (activeId ? `/api/funnel${buildQuery()}` : ""), [activeId, JSON.stringify(filters)], 60000);
 
   return (
     <>
       <div className="topbar"><h1>Funil VTurb × RedTrack</h1></div>
       <FilterBar />
-      {data && (
+      {!activeId && <NoDash />}
+      {activeId && data && (
         <>
           <div className="card">
             <Funnel steps={[
@@ -33,7 +33,6 @@ export default function FunnelPage() {
             </div>
             <div className="muted" style={{ marginTop: 14 }}>{data.total.levers.diagnosis}</div>
           </div>
-
           <div className="section-title">Por criativo</div>
           <div className="card">
             <table>

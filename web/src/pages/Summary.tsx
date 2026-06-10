@@ -1,25 +1,23 @@
-import { qs } from "../lib/api";
 import { useFilters, usePolling } from "../lib/filters";
-import { FilterBar } from "../components/FilterBar";
+import { FilterBar, NoDash } from "../components/FilterBar";
 import { Kpi, Funnel, fmtMoney, fmtNum, fmtX, fmtPct } from "../components/ui";
 
 interface SummaryResp {
   cards: { faturamento_liquido: number; gasto: number; roas: number; lucro: number; roi: number; vendas: number; ic: number; cliques: number };
-  funnel: { cliques: number; pitch: number; ic: number; vendas: number; levers: { hook: number; vsl: number; offer: number; weakest: string; diagnosis: string } };
+  funnel: { cliques: number; pitch: number; ic: number; vendas: number; levers: { weakest: string; diagnosis: string } };
 }
 
 export default function Summary() {
-  const { filters } = useFilters();
-  const query = qs({ ...filters });
-  // Auto-refresh every 60s.
-  const { data, error } = usePolling<SummaryResp>(() => `/api/summary${query}`, [JSON.stringify(filters)], 60000);
+  const { activeId, filters, buildQuery } = useFilters();
+  const { data, error } = usePolling<SummaryResp>(() => (activeId ? `/api/summary${buildQuery()}` : ""), [activeId, JSON.stringify(filters)], 60000);
 
   return (
     <>
       <div className="topbar"><h1>Resumo</h1><div className="spacer" /><span className="live"><span className="dot" /> atualiza a cada 60s</span></div>
       <FilterBar />
+      {!activeId && <NoDash />}
       {error && <div className="card neg">Erro: {error}</div>}
-      {data && (
+      {activeId && data && (
         <>
           <div className="grid cards">
             <Kpi label="Faturamento líquido" value={fmtMoney(data.cards.faturamento_liquido)} />
@@ -31,7 +29,6 @@ export default function Summary() {
             <Kpi label="IC" value={fmtNum(data.cards.ic)} />
             <Kpi label="Cliques" value={fmtNum(data.cards.cliques)} />
           </div>
-
           <div className="section-title">Funil — Cliques → Pitch → IC → Vendas</div>
           <div className="card">
             <Funnel steps={[

@@ -1,16 +1,12 @@
 import { useFilters, PERIODS } from "../lib/filters";
 
-// Shared dashboard selector + filters (Período, Conta, Fonte, Plataforma, Produto).
-export function FilterBar({ showDash = true }: { showDash?: boolean }) {
-  const { filters, setFilters, options, dashboards, activeDash, setActiveDash } = useFilters();
+// In-dashboard filters: Período, Conta, Fonte, Plataforma, Produto.
+// The active dashboard is chosen in the sidebar (not here).
+export function FilterBar() {
+  const { filters, setFilters, options, activeDash } = useFilters();
   return (
     <div className="row" style={{ marginBottom: 16 }}>
-      {showDash && (
-        <select value={activeDash} onChange={(e) => setActiveDash(e.target.value)} title="Dashboard">
-          <option value="">— Dashboards —</option>
-          {dashboards.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
-        </select>
-      )}
+      {activeDash && <span className="pill">{activeDash.name}</span>}
       <select value={filters.hours} onChange={(e) => setFilters({ hours: Number(e.target.value) })}>
         {PERIODS.map((p) => <option key={p.hours} value={p.hours}>{p.label}</option>)}
       </select>
@@ -32,4 +28,9 @@ export function FilterBar({ showDash = true }: { showDash?: boolean }) {
       </select>
     </div>
   );
+}
+
+// Shown by pages when no dashboard is selected yet.
+export function NoDash() {
+  return <div className="card empty">Selecione ou crie uma dashboard na barra lateral para ver os dados.</div>;
 }

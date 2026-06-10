@@ -20,7 +20,7 @@ crons = ["*/10 * * * *"]
 # Then paste the returned id below.
 [[hyperdrive]]
 binding = "DB"
-id = "REPLACE_WITH_HYPERDRIVE_ID"
+id = "efe3d7337ef349e8a25d9755b129b271"
 # For `wrangler dev`, point localConnectionString at the same DB (or a local one):
 # localConnectionString = "postgres://postgres:postgres@localhost:5432/postgres"
 
@@ -37,6 +37,12 @@ GEO_BAD_ROAS = "0.9"
 GEO_BAD_DAYS = "3"
 PITCH_SECOND_DEFAULT = "40"
 ALLOW_ORIGIN = "*"
+FB_API_VERSION = "v21.0"
+# FB insights breakdowns. Default keeps hourly granularity + country.
+# Switch to "country,region" to get region (FB drops hourly in that combo).
+FB_BREAKDOWNS = "country,hourly_stats_aggregated_by_advertiser_time_zone"
+# Set DEBUG_INGEST = "1" to log raw RedTrack/FB/VTurb responses (field discovery).
+DEBUG_INGEST = "0"
 
 # Secrets (set with `wrangler secret put <NAME>`), do NOT commit values:
 #   DASH_PASSWORD     single login password

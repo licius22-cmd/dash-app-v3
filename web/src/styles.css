@@ -27,6 +27,23 @@ a { color: inherit; text-decoration: none; }
 .sidebar { background: var(--bg-2); border-right: 1px solid var(--border); padding: 18px 12px; position: sticky; top: 0; height: 100vh; }
 .brand { font-weight: 700; font-size: 16px; padding: 6px 10px 16px; letter-spacing: .2px; }
 .brand small { display:block; color: var(--muted); font-weight: 500; font-size: 11px; }
+/* Dashboards list (UTMify-style stacked) */
+.dash-head { display:flex; align-items:center; justify-content:space-between; color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing:.5px; padding: 4px 10px; }
+.dash-list { display:flex; flex-direction: column; gap: 2px; margin-bottom: 6px; }
+.dash-item { position: relative; display:flex; align-items:center; gap: 2px; border-radius: 10px; }
+.dash-item.active { background: var(--card-2); }
+.dash-item .dash-name { flex:1; display:flex; align-items:center; gap:8px; background:transparent; border:none; color: var(--text); text-align:left; padding: 8px 10px; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
+.dash-item:not(.active) .dash-name { color: var(--muted); }
+.dash-dot { width:7px; height:7px; border-radius:50%; background: var(--accent); flex:none; }
+.dash-item .reorder { display:none; flex-direction:column; }
+.dash-item:hover .reorder { display:flex; }
+button.mini { padding: 1px 6px; font-size: 11px; line-height: 1.2; background: transparent; border: none; color: var(--muted); }
+button.mini:hover { color: var(--text); }
+.dash-menu { position:absolute; right: 6px; top: 36px; z-index: 20; background: var(--card-2); border:1px solid var(--border); border-radius: 10px; box-shadow: var(--shadow); display:flex; flex-direction:column; min-width: 150px; padding: 4px; }
+.dash-menu button { background:transparent; border:none; text-align:left; padding: 8px 10px; border-radius:8px; color: var(--text); }
+.dash-menu button:hover { background: var(--card); }
+.dash-menu button.danger { color: var(--red); }
+
 .nav a { display: flex; gap: 10px; align-items:center; padding: 9px 12px; border-radius: 10px; color: var(--muted); margin-bottom: 2px; }
 .nav a:hover { background: var(--card); color: var(--text); }
 .nav a.active { background: var(--card-2); color: var(--text); }

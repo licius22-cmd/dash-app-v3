@@ -1,14 +1,13 @@
 import type { Hyperdrive } from "@cloudflare/workers-types";
 
 export interface Env {
-  // Hyperdrive binding -> Supabase Postgres (Supavisor pooler)
   DB: Hyperdrive;
 
-  // Auth / crypto secrets
+  // Auth / crypto
   DASH_PASSWORD: string;
   SETTINGS_SECRET: string;
 
-  // Runtime params (strings from wrangler [vars]; parsed in config.ts)
+  // Decision-engine + ingestion params (strings from [vars]; parsed in config.ts)
   POLL_MINUTES?: string;
   BREAKEVEN_ROAS?: string;
   MATURITY_HOURS?: string;
@@ -21,37 +20,58 @@ export interface Env {
   PITCH_SECOND_DEFAULT?: string;
   ALLOW_ORIGIN?: string;
 
-  // Optional credential fallbacks (Settings screen is preferred)
-  FB_TOKEN?: string;
-  FB_API_VERSION?: string;
-  FB_ACCOUNT_IDS?: string;
+  // When "1", ingestion logs raw upstream responses (RedTrack field discovery).
+  DEBUG_INGEST?: string;
+
+  // Optional GLOBAL credential fallbacks (Settings screen is preferred).
   REDTRACK_API_KEY?: string;
-  REDTRACK_SUBS?: string;
   VTURB_API_KEY?: string;
-  VTURB_PLAYER_IDS?: string;
-  VTURB_PITCH_SECOND?: string;
+  FB_API_VERSION?: string;
+  FB_BREAKDOWNS?: string;
 }
 
 export type Vars = { authed: boolean };
 
-// Decoded credential bundles stored (encrypted) in app_settings.
-export interface RedTrackSettings {
-  apiKey: string;
-  subCreative?: string;   // sub param holding the creative code
-  subAccount?: string;
-  subClickid?: string;
-  subSource?: string;
-  subProduct?: string;
+// ---- Dashboard scope ----
+export interface Dashboard {
+  id: string;
+  name: string;
+  is_default: boolean;
+  sort_order: number;
+  fb_account_ids: string[];
+  rt_campaign_ids: string[];
+  vturb_player_ids: string[];
 }
 
-export interface FacebookSettings {
-  token: string;
-  apiVersion: string;     // e.g. "v21.0"
-  accountIds: string[];   // ["act_123", ...]
+export interface FbTokenRow {
+  id: string;
+  dashboard_id: string;
+  label: string;
+  token: string; // decrypted
 }
 
-export interface VTurbSettings {
-  apiKey: string;
-  playerIds: string[];
-  pitchSecond: number;    // second of the pitch to count "pitch_reached"
+// RedTrack response field mapping — configurable because exact field names vary
+// per account; confirmed later via DEBUG_INGEST. Stored in app_settings.
+export interface RedTrackFields {
+  subCreative: string;   // sub param that holds the creative code (e.g. "sub1")
+  campaignField: string; // field with the campaign id (e.g. "campaign_id")
+  clickidField: string;  // field with the clickid
+  countryField: string;
+  regionField: string;
+  revenueField: string;  // field with revenue/payout
+  typeField: string;     // field with the conversion type
+  icMatch: string;       // substring that marks an InitiateCheckout (lowercased)
+  purchaseMatch: string; // substring that marks a purchase/sale
 }
+
+export const DEFAULT_RT_FIELDS: RedTrackFields = {
+  subCreative: "sub1",
+  campaignField: "campaign_id",
+  clickidField: "clickid",
+  countryField: "country",
+  regionField: "region",
+  revenueField: "revenue",
+  typeField: "type",
+  icMatch: "initiate",
+  purchaseMatch: "purchase",
+};

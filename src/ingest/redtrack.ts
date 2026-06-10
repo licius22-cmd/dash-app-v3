@@ -1,90 +1,70 @@
 import type { Sql } from "../db";
-import type { RedTrackSettings } from "../types";
+import type { RedTrackFields } from "../types";
 import { canonicalCreative, canonicalAccount, safeCountry, safeRegion, bucketHour } from "../normalize";
 
-// RedTrack = REVENUE / ATTRIBUTION: clicks, ic (InitiateCheckout), purchases,
-// revenue per creative/account/source/product/country. Subs are configurable.
-//
-// We use two endpoints:
-//   /api/v1/conversions  -> individual events (click_time + conv_time) for cohort
-//   /api/v1/report       -> aggregated clicks per creative/country
-// The conversions feed both the `conversions` table and the revenue/ic/purchase
-// columns of creative_snapshots (bucketed by conv_time hour, REPLACE semantics
-// are not safe for additive aggregation, so we recompute per-hour from events).
+// RedTrack = REVENUE/ATTRIBUTION, scoped to ONE dashboard via its campaign ids.
+//   /report      -> aggregated per creative (clicks, ic, purchases, revenue, country)
+//   /conversions -> individual events (click_time/conv_time + campaign_id) for cohort
+// Field names are configurable (RedTrackFields) — confirmed via DEBUG_INGEST.
 
-interface RtConversion {
-  id?: string;
-  clickid?: string;
-  click_id?: string;
-  type?: string;          // "InitiateCheckout" | "Purchase" | "Sale" ...
-  event?: string;
-  revenue?: number | string;
-  payout?: number | string;
-  country?: string;
-  region?: string;
-  click_time?: string;
-  conv_time?: string;
-  date?: string;
-  [k: string]: unknown;
-}
-
+const dlog = (debug: boolean, ...a: unknown[]) => { if (debug) console.log("[RT]", ...a); };
 const ymd = (d: Date) => d.toISOString().slice(0, 10);
 
-function classify(type: string | undefined): "ic" | "purchase" | null {
-  const t = (type || "").toLowerCase();
-  if (t.includes("initiate") || t === "ic" || t.includes("checkout")) return "ic";
-  if (t.includes("purchase") || t.includes("sale") || t.includes("conversion")) return "purchase";
+function classify(raw: string | undefined, f: RedTrackFields): "ic" | "purchase" | null {
+  const t = (raw || "").toLowerCase();
+  if (t.includes(f.icMatch)) return "ic";
+  if (t.includes(f.purchaseMatch) || t.includes("sale")) return "purchase";
   return null;
 }
 
-export async function ingestRedTrack(sql: Sql, cfg: RedTrackSettings): Promise<number> {
-  const subCreative = cfg.subCreative || "sub1";
-  const subAccount = cfg.subAccount;
-  const subSource = cfg.subSource;
-  const subProduct = cfg.subProduct;
-  const from = ymd(new Date(Date.now() - 2 * 24 * 3600 * 1000)); // small overlap window
+export async function ingestRedTrack(
+  sql: Sql, dashboardId: string, apiKey: string, campaignIds: string[], f: RedTrackFields, debug: boolean,
+): Promise<number> {
+  const from = ymd(new Date(Date.now() - 2 * 24 * 3600 * 1000));
   const to = ymd(new Date());
+  const campaignParam = campaignIds.join(",");
 
-  const url = new URL("https://api.redtrack.io/conversions");
-  url.searchParams.set("api_key", cfg.apiKey);
-  url.searchParams.set("date_from", from);
-  url.searchParams.set("date_to", to);
-  url.searchParams.set("per", "1000");
+  // ---- Individual conversions (cohort) ----
+  const cu = new URL("https://api.redtrack.io/conversions");
+  cu.searchParams.set("api_key", apiKey);
+  cu.searchParams.set("date_from", from);
+  cu.searchParams.set("date_to", to);
+  cu.searchParams.set("per", "1000");
+  if (campaignParam) cu.searchParams.set("campaigns", campaignParam);
 
-  const res = await fetch(url.toString());
-  if (!res.ok) throw new Error(`RedTrack /conversions ${res.status}: ${await res.text()}`);
-  const body = (await res.json()) as RtConversion[] | { items?: RtConversion[]; data?: RtConversion[] };
-  const items: RtConversion[] = Array.isArray(body) ? body : body.items || body.data || [];
+  const res = await fetch(cu.toString());
+  if (!res.ok) throw new Error(`RedTrack /conversions ${res.status}: ${(await res.text()).slice(0, 300)}`);
+  const body = (await res.json()) as any;
+  const items: any[] = Array.isArray(body) ? body : body.items || body.data || [];
+  if (debug) dlog(debug, `conversions sample`, JSON.stringify(items[0] ?? {}));
 
-  // Recompute per (hour, account, creative, country, region) revenue/ic/purchase
-  // from individual events so re-ingestion stays correct.
-  const agg = new Map<string, { bucket: Date; acct: string; creative: string; country: string; region: string; source: string; product: string; ic: number; purchases: number; revenue: number }>();
+  const agg = new Map<string, any>();
   let written = 0;
 
   for (const c of items) {
-    const evt = classify(c.type || c.event);
+    const evt = classify(c[f.typeField] ?? c.type ?? c.event, f);
     if (!evt) continue;
-    const creative = canonicalCreative(String(c[subCreative] ?? "")) || canonicalCreative(String(c.creative ?? ""));
+    const creative = canonicalCreative(String(c[f.subCreative] ?? c.creative ?? ""));
     if (!creative) continue;
-    const acct = canonicalAccount(subAccount ? String(c[subAccount] ?? "") : String(c.account ?? "")) || "";
-    const country = safeCountry(c.country as string);
-    const region = safeRegion(c.region as string);
-    const source = subSource ? String(c[subSource] ?? "") : String(c.source ?? "");
-    const product = subProduct ? String(c[subProduct] ?? "") : String(c.product ?? "");
-    const clickid = c.clickid || c.click_id || null;
-    const revenue = Number(c.revenue ?? c.payout ?? 0) || 0;
+    const campaignId = c[f.campaignField] != null ? String(c[f.campaignField]) : null;
+    const acct = canonicalAccount(String(c.account ?? c.sub_account ?? "")) || "";
+    const country = safeCountry(c[f.countryField]);
+    const region = safeRegion(c[f.regionField]);
+    const source = String(c.source ?? "");
+    const product = String(c.product ?? "");
+    const clickid = c[f.clickidField] || c.clickid || c.click_id || null;
+    const revenue = Number(c[f.revenueField] ?? c.payout ?? 0) || 0;
     const clickTime = c.click_time ? new Date(c.click_time) : null;
     const convTime = c.conv_time ? new Date(c.conv_time) : c.date ? new Date(c.date) : new Date();
-    const convId = c.id || `${clickid}-${evt}-${convTime.getTime()}`;
+    const convId = c.id || `${dashboardId}-${clickid}-${evt}-${convTime.getTime()}`;
 
-    // Individual conversion (idempotent on id) for cohort analysis.
     await sql`
       insert into conversions
-        (id, clickid, creative_id, account_id, geo_country, geo_region, source, product, event_type, revenue, click_time, conv_time)
+        (id, dashboard_id, clickid, creative_id, account_id, geo_country, geo_region, source, product, campaign_id, event_type, revenue, click_time, conv_time)
       values
-        (${convId}, ${clickid}, ${creative}, ${acct || null}, ${country}, ${region}, ${source}, ${product},
-         ${evt}, ${revenue}, ${clickTime}, ${convTime})
-      on conflict (id) do update set revenue = excluded.revenue, conv_time = excluded.conv_time
+        (${convId}, ${dashboardId}, ${clickid}, ${creative}, ${acct || null}, ${country}, ${region}, ${source}, ${product},
+         ${campaignId}, ${evt}, ${revenue}, ${clickTime}, ${convTime})
+      on conflict (id) do update set revenue = excluded.revenue, conv_time = excluded.conv_time, campaign_id = excluded.campaign_id
     `;
 
     const bucket = bucketHour(convTime);
@@ -95,38 +75,39 @@ export async function ingestRedTrack(sql: Sql, cfg: RedTrackSettings): Promise<n
     agg.set(key, cur);
   }
 
-  // /report for clicks per creative/country (aggregated).
-  const rep = new URL("https://api.redtrack.io/report");
-  rep.searchParams.set("api_key", cfg.apiKey);
-  rep.searchParams.set("group", subCreative);
-  rep.searchParams.set("date_from", to);
-  rep.searchParams.set("date_to", to);
+  // ---- /report: clicks per creative ----
   const clicksByCreative = new Map<string, number>();
   try {
+    const rep = new URL("https://api.redtrack.io/report");
+    rep.searchParams.set("api_key", apiKey);
+    rep.searchParams.set("group", f.subCreative);
+    rep.searchParams.set("date_from", to);
+    rep.searchParams.set("date_to", to);
+    if (campaignParam) rep.searchParams.set("campaigns", campaignParam);
     const rr = await fetch(rep.toString());
     if (rr.ok) {
-      const rj = (await rr.json()) as { items?: any[]; data?: any[] } | any[];
+      const rj = (await rr.json()) as any;
       const rows: any[] = Array.isArray(rj) ? rj : rj.items || rj.data || [];
+      if (debug) dlog(debug, `report sample`, JSON.stringify(rows[0] ?? {}));
       for (const r of rows) {
-        const creative = canonicalCreative(String(r[subCreative] ?? r.creative ?? ""));
+        const creative = canonicalCreative(String(r[f.subCreative] ?? r.creative ?? ""));
         if (!creative) continue;
         clicksByCreative.set(creative, (clicksByCreative.get(creative) || 0) + (Number(r.clicks) || 0));
       }
     }
-  } catch { /* report is best-effort */ }
+  } catch { /* report best-effort */ }
 
-  // Write revenue/ic/purchase into creative_snapshots (merge with FB cost rows).
   for (const v of agg.values()) {
     await sql`insert into creatives (id, canonical_code, last_seen) values (${v.creative}, ${v.creative}, now())
       on conflict (id) do update set last_seen = now()`;
     await sql`
       insert into creative_snapshots
-        (bucket_hour, account_id, creative_id, geo_country, geo_region, source, platform, product,
+        (dashboard_id, bucket_hour, account_id, creative_id, geo_country, geo_region, source, platform, product,
          rt_clicks, ic, purchases, revenue, updated_at)
       values
-        (${v.bucket}, ${v.acct}, ${v.creative}, ${v.country}, ${v.region}, ${v.source}, 'facebook', ${v.product},
+        (${dashboardId}, ${v.bucket}, ${v.acct}, ${v.creative}, ${v.country}, ${v.region}, ${v.source}, 'facebook', ${v.product},
          ${clicksByCreative.get(v.creative) || 0}, ${v.ic}, ${v.purchases}, ${v.revenue}, now())
-      on conflict (bucket_hour, account_id, creative_id, geo_country, geo_region) do update set
+      on conflict (dashboard_id, bucket_hour, account_id, creative_id, geo_country, geo_region) do update set
          rt_clicks = greatest(creative_snapshots.rt_clicks, excluded.rt_clicks),
          ic = excluded.ic, purchases = excluded.purchases, revenue = excluded.revenue,
          source = case when excluded.source <> '' then excluded.source else creative_snapshots.source end,

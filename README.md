@@ -8,6 +8,20 @@ Dashboard de performance para **nutra**, deployável na **Cloudflare**.
 
 O **criativo** (`IMG33`, regex `IMG\d+`) é a dimensão que casa todas as fontes; é normalizado para um ID canônico em todas elas.
 
+## Isolamento por dashboard
+
+Cada **dashboard** é um workspace isolado com seu próprio escopo de fontes. Todos os fatos (`creative_snapshots`, `conversions`, `funnel_snapshots`, `daily_snapshots`, `ingest_runs`) têm `dashboard_id` na PK, e **toda query de leitura recebe e filtra por `dashboard_id`** (param `?dashboard=`). A barra lateral lista as dashes empilhadas (estilo UTMify) com renomear / editar escopo / excluir / reordenar.
+
+**Modelo de credenciais**
+- **GLOBAL** (`app_settings`, AES-256-GCM com `SETTINGS_SECRET`): `redtrack_api_key`, `vturb_api_key`.
+- **POR DASH**:
+  - `dashboard_fb_tokens` — tokens de System User do Facebook (1+ por BM), criptografados, com label da BM.
+  - `dashboards.fb_account_ids` (jsonb) — contas de anúncio FB selecionadas (via toggle na tela de config, que chama `/me/adaccounts` em cada token e junta tudo).
+  - `dashboards.rt_campaign_ids` (jsonb) — campanhas do RedTrack daquela dash.
+  - `dashboards.vturb_player_ids` (jsonb) — players/VSL daquela dash.
+
+O cron roda **um loop por dashboard**, puxando só o que está no escopo de cada uma e gravando com `dashboard_id`. Os nomes de campo do RedTrack (qual sub é o criativo, campaign id, como vem o IC) são **configuráveis** (`app_settings.redtrack_fields`); com `DEBUG_INGEST=1` a ingestão loga a resposta crua de cada fonte para você confirmar os campos.
+
 ---
 
 ## Estrutura
@@ -99,7 +113,7 @@ VITE_API_BASE="https://dash-app-v3.<sub>.workers.dev" npm run build
 # aplica schema + popula 3 dias de dados horários, conversões e funil
 DATABASE_URL="postgres://...:6543/postgres" node scripts/seed.mjs --with-schema
 ```
-Cria criativos `IMG33` (escala), `IMG28` (morrendo), `IMG41` (prejuízo), `IMG07` (estável), 3 contas, 3 fontes, 2 produtos e GEOs (BR/US/PT — PT é o país "ruim" que aparece na exclusão de GEO).
+Cria **2 dashboards isolados**: **Escala BR** (criativos `IMG33` escala + `IMG28` morrendo, contas BR, GEOs BR/PT) e **Teste US** (`IMG41` prejuízo + `IMG07` estável, conta US, GEOs US/PT). Cada dash já vem com `fb_account_ids` / `rt_campaign_ids` / `vturb_player_ids` de exemplo, e todos os fatos marcados com o `dashboard_id` certo (PT é o país "ruim" pra ver a exclusão de GEO).
 
 > Dica: pode usar a connection string **direta** (porta 5432) do Supabase para o seed; o pooler 6543 também funciona.
 
@@ -133,10 +147,14 @@ Para testar o cron localmente: `wrangler dev` → endpoint `/__scheduled` ou use
 - Rollup diário (`daily_snapshots`) cobrindo **15–60 dias**.
 - Job de retention (no cron, 1×/hora) apaga hourly > 14d e daily > 60d.
 
-## Papéis das fontes
-- **Facebook Marketing API** = custo (spend, impressions, reach, frequency, cpm, ctr, link_clicks) por conta × ad × país. Criativo vem do `ad_name` (`IMG\d+`).
-- **RedTrack** = receita/atribuição (clicks, IC, purchases, revenue). `/conversions` traz `click_time`/`conv_time` p/ cohort. Subs configuráveis.
-- **VTurb** = funil (plays, pitch_reached, cta_clicks). Só dá `clickid`; resolvido p/ criativo via RedTrack.
+## Papéis das fontes (ingestão escopada por dashboard)
+- **Facebook Marketing API** = custo (spend, impressions, reach, frequency, cpm, ctr, link_clicks) por conta × ad × país[× região]. Para cada token da dash, puxa só as contas em `fb_account_ids`, nível ad, criativo via `ad_name` (`IMG\d+`). Breakdowns configuráveis (`FB_BREAKDOWNS`, default `country,hourly_stats_aggregated_by_advertiser_time_zone` p/ granularidade horária).
+- **RedTrack** = receita/atribuição. `/report` filtrado pelos `rt_campaign_ids` agrupado pelo sub do criativo; `/conversions` individuais (com `click_time`/`conv_time` e `campaign_id`) p/ cohort. Campos configuráveis em `app_settings.redtrack_fields`.
+- **VTurb** = funil (plays, pitch_reached, cta_clicks). Puxa só os `vturb_player_ids` da dash; resolve `clickid`→criativo via RedTrack.
+
+### Telas de Configuração
+- **Global**: RedTrack API key, VTurb API key.
+- **Por dash**: Facebook (adicionar/remover tokens de System User com label da BM; botão **"Listar contas"** que chama a API em cada token e mostra nome+status com toggle — precisa de escopo `ads_read`; se uma conta não aparece, o System User não tem acesso a ela na BM); RedTrack (ids de campanha); VTurb (player ids). Mais o registro global de Produtos.
 
 > **Nutra não tem refund/chargeback** — não há ajuste de refund em nenhum cálculo.
 
